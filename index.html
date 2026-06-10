@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>黑洞 · Black Hole</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+  body { font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; color: #cdd6f4; }
+  canvas { display: block; }
+
+  /* 准星 */
+  #crosshair {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 14px; height: 14px; pointer-events: none; opacity: 0.85; display: none;
+  }
+  #crosshair::before, #crosshair::after {
+    content: ""; position: absolute; background: rgba(220, 230, 255, 0.9);
+  }
+  #crosshair::before { left: 6px; top: 0; width: 2px; height: 14px; }
+  #crosshair::after  { left: 0; top: 6px; width: 14px; height: 2px; }
+
+  /* 左下角仪表 */
+  #hud {
+    position: fixed; left: 18px; bottom: 16px; pointer-events: none;
+    font-size: 13px; line-height: 1.7; letter-spacing: 0.5px;
+    text-shadow: 0 0 6px rgba(0,0,0,0.9); display: none;
+  }
+  #hud .v { color: #f5c97b; font-variant-numeric: tabular-nums; }
+  #hud .warn { color: #ff6b5e; }
+
+  /* 右下角操作提示 */
+  #keys {
+    position: fixed; right: 18px; bottom: 16px; pointer-events: none;
+    font-size: 12px; line-height: 1.8; color: rgba(180, 195, 230, 0.55);
+    text-align: right; text-shadow: 0 0 6px rgba(0,0,0,0.9); display: none;
+  }
+
+  /* 开始/暂停遮罩 */
+  #overlay {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 18px;
+    background: radial-gradient(ellipse at center, rgba(8,10,20,0.55) 0%, rgba(0,0,2,0.92) 100%);
+    cursor: pointer; z-index: 10; transition: opacity 0.4s;
+  }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+  #overlay h1 {
+    font-size: 42px; font-weight: 300; letter-spacing: 14px; color: #e8ecff;
+    text-shadow: 0 0 30px rgba(255, 150, 60, 0.5);
+  }
+  #overlay .sub { font-size: 14px; color: #8a93b8; letter-spacing: 3px; }
+  #overlay .controls {
+    margin-top: 10px; font-size: 13px; line-height: 2.1; color: #aab3d0;
+    background: rgba(20, 24, 44, 0.5); border: 1px solid rgba(120, 140, 200, 0.18);
+    border-radius: 10px; padding: 16px 34px;
+  }
+  #overlay .controls b { color: #f5c97b; font-weight: 600; }
+  #overlay .start { margin-top: 6px; font-size: 15px; color: #ffd9a0; animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 0.5; } 50% { opacity: 1; } }
+
+  /* 穿越视界的黑幕与文字 */
+  #fade {
+    position: fixed; inset: 0; background: #000; opacity: 0;
+    pointer-events: none; z-index: 20; transition: opacity 2.5s ease-in;
+  }
+  #bigmsg {
+    position: fixed; left: 50%; top: 46%; transform: translate(-50%, -50%);
+    z-index: 21; font-size: 26px; font-weight: 300; letter-spacing: 6px;
+    color: #d8c5b0; opacity: 0; pointer-events: none; text-align: center;
+    transition: opacity 3s; text-shadow: 0 0 24px rgba(255,160,80,0.35);
+  }
+  #bigmsg small { display: block; margin-top: 14px; font-size: 13px; letter-spacing: 2px; color: #6f7790; }
+
+  /* 接近视界时的暗角 */
+  #vignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 5; opacity: 0;
+    background: radial-gradient(ellipse at center, transparent 35%, rgba(10,0,0,0.85) 100%);
+  }
+
+  /* 底部中央提示（着陆/起飞） */
+  #prompt {
+    position: fixed; left: 50%; bottom: 12%; transform: translateX(-50%);
+    font-size: 15px; letter-spacing: 2px; color: #ffd9a0; opacity: 0;
+    pointer-events: none; z-index: 6; transition: opacity 0.3s;
+    text-shadow: 0 0 10px rgba(0,0,0,0.9);
+  }
+</style>
+</head>
+<body>
+  <div id="vignette"></div>
+  <div id="crosshair"></div>
+
+  <div id="hud">
+    <div>模式 <span class="v" id="hud-mode">飞行</span> · 时间流速 <span class="v" id="hud-time">×1</span></div>
+    <div id="hud-dist">--</div>
+    <div id="hud-dilation">--</div>
+    <div>速度 <span class="v" id="hud-speed">--</span> · 已投喂黑洞 <span class="v" id="hud-fed">0</span> 个物体</div>
+    <div id="hud-warn" class="warn" style="display:none">⚠ 警告：正在接近事件视界，潮汐力急剧增强</div>
+  </div>
+
+  <div id="keys">
+    WASD 移动 · 鼠标 视角 · Space/C 升降 · Shift 加速<br>
+    E 着陆/起飞 · 左键 投掷岩石 · 滚轮 调节速度<br>
+    1-8 行星 · 9 太阳 · 0 黑洞 · +/- 时间流速<br>
+    O 轨道线 · G 引力 · Q 画质 · R 重置
+  </div>
+
+  <div id="prompt"></div>
+
+  <div id="overlay">
+    <h1>黑洞 · 银河 · 太阳系</h1>
+    <div class="sub">从人马座 A* 的事件视界，到八大行星的地表</div>
+    <div class="controls">
+      <b>WASD</b> 飞行 &nbsp; <b>鼠标</b> 视角 &nbsp; <b>Space / C</b> 升降 &nbsp; <b>Shift</b> 加速 &nbsp; <b>滚轮</b> 速度<br>
+      <b>数字键 1-8</b> 跃迁到八大行星 &nbsp; <b>9</b> 太阳 &nbsp; <b>0</b> 回到黑洞<br>
+      <b>E</b> 在任意天体着陆 / 起飞（着陆后可在星球表面行走、跳跃）<br>
+      <b>鼠标左键</b> 投掷岩石（黑洞边丢出去会被潮汐撕碎吞噬）<br>
+      <b>+ / -</b> 时间流速（行星公转自转按真实比例缩放） &nbsp; <b>O</b> 轨道线 &nbsp; <b>Q</b> 画质
+    </div>
+    <div class="start" id="start-hint"><span id="loadmsg">正在生成行星纹理…</span></div>
+  </div>
+
+  <div id="fade"></div>
+  <div id="bigmsg"></div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
